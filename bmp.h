@@ -1,5 +1,6 @@
 // BMP-related data types based on Microsoft's own
 // adaptation of CS50x filter-less (unsolved) given code
+// please don't sue me/take this down
 
 #include <stdint.h>
 

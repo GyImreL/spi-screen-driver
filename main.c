@@ -1,7 +1,5 @@
 #include <unistd.h>
 #include <stdio.h>
-#include <periphery/gpio.h>
-#include <periphery/spi.h>
 #include <stdbool.h>
 #include <stdlib.h>
 
@@ -15,11 +13,11 @@ int background_image_width;
 // designed for and tested on Raspberry Pi (Zero 2w)
 
 // Error handling logic: if API returns true (bool), begin shutdown
-// ex. if a problem is found whilst inside 'transfer_spi1',
+// ex. if a problem is found whilst inside 'spi_SendPile',
 // the API itself will print out a message and return 1,
 // letting main() handling the rest of shutdown
 
-// DCToggle() = physical line that tells the device
+// GPIO_SetState(GPIO_DC, state) = physical line that tells the device
 // whether a command or data is incoming
 // false = command; true = data
 
@@ -38,6 +36,12 @@ int main(int argc, char *argv[]) {
 	int factor = atoi(argv[1]);
 	char *image_bmp = argv[2];
 
+	int MaxHeight = ScreenHeight / OGImageHeight;
+	if (factor > MaxHeight) {
+		printf("Usage: ./spi (factor)\nMax Factor: %i\n", MaxHeight);
+		return 1;
+	}
+
     FILE *inptr = fopen(image_bmp, "r");
     if (inptr == NULL) {
         printf("Could not open %s!\n", image_bmp);
@@ -46,46 +50,52 @@ int main(int argc, char *argv[]) {
 
 	if (init()) {
 		printf("Problem in init()!\n");
+		fclose(inptr);
 		return 1;
 	}
 	if (startup()) {
 		printf("Problem in startup()!\n");
+		shutdown(); fclose(inptr);
 		return 1;
 	}
 	if (FillWithWhite()) {
-		printf("Problem filling the screen with white!\n");
-		return 1;
-	}
-
-	int MaxHeight = ScreenHeight / OGImageHeight;
-	if (factor > MaxHeight) {
-		printf("Usage: ./spi (factor)\nMax Factor: %i\n", MaxHeight);
+		printf("Problem in FillWithWhite()\n");
+		shutdown(); fclose(inptr);
 		return 1;
 	}
 
 	uint8_t *background = Converter_RGB666(inptr);
-	/* printf("Converter_RGB565() successful!\n"); */
+	if (background == NULL) return 1;
+	fclose(inptr);
+	#ifdef DEBUG_main
+		printf("Converter_RGB565() successful!\n");
+	#endif
+
 	if (background_image_width > ScreenWidth || background_image_height > ScreenHeight) {
 		uint8_t *TMP = downscaler(background, background_image_width, background_image_height, ScreenWidth, ScreenHeight);
 		if (TMP == NULL) return 1;
 		free(background);
 		background = TMP;
 	}
-	/* printf("downscaler() successful!\n"); */
+	#ifdef DEBUG_main
+		printf("downscaler() successful!\n");
+	#endif
 
 	if (SetCoordinates(0, 0, (ScreenWidth-1), (ScreenHeight-1))) {
 		printf("Problem in (background) SetCoordinates()!\n");
+		shutdown();
 		return 1;
 	}
-	/* printf("SetCoordinates() successful!\n"); */
+	#ifdef DEBUG_main
+		printf("SetCoordinates() successful!\n");
+	#endif
 
 	if (SendImageDataPrep()) return 1;
-	for (int h = 0; h < ScreenHeight; h++) {
-		for (int w = 0; w < ScreenWidth; w++) {
-			spi_transfer(SPI, (background+(w*3)+(ScreenWidth*h*3)), NULL, 3);
-		}
-	}
-	/* printf("Background image spi_transfer() successful!\n"); */
+	int ArraySize = (ScreenHeight*ScreenWidth*3);
+	if (spi_SendPile(ArraySize, background)) return 1;
+	#ifdef DEBUG_main
+		printf("Background image spi_SendPile() successful!\n"); 
+	#endif
 
 
 int ChosenNumber = 0;
@@ -126,6 +136,7 @@ while (true) {
 		// Set targeted coordinates
 		if (SetCoordinates(CurrentlyPushedWidth, 1, Coordinate_NewImageWidth - 1, NewImageHeight)) {
 			printf("Problem in SetCoordinates()!\n");
+			shutdown();
 			return 1;
 		}
 		CurrentlyPushedWidth = Coordinate_NewImageWidth + 1;
@@ -144,22 +155,21 @@ while (true) {
 			}
 		}
 
-		const BYTE whitep[3] = { 0x00, 0x00, 0x00 };
-		const BYTE blackp[3] = { 0xFC, 0xFC, 0xFC };
+		BYTE whitep[3] = { 0x00, 0x00, 0x00 };
+		BYTE blackp[3] = { 0xFC, 0xFC, 0xFC };
 
 		if (SendImageDataPrep()) return 1;
 
 		for (int a = 0; a < NewImageHeight; a++) {
 			for (int b = 0; b < NewImageWidth; b++) {
 				if (newimage[a][b] == 1) {
-					spi_transfer(SPI, blackp, NULL, 3);
-				} else spi_transfer(SPI, whitep, NULL, 3);
+					spi_transfer(3, blackp);
+				} else spi_transfer(3, whitep);
 			}
 		}
 		
 	}
 }
-
 
 	if (shutdown()) {
 		printf("Problem in shutdown()!\n");

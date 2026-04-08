@@ -1,7 +1,5 @@
 #include <unistd.h>
 #include <stdio.h>
-#include <periphery/gpio.h>
-#include <periphery/spi.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include "lcd_driver.h"
